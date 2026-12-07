@@ -17,7 +17,29 @@
 > * **Cómo volver a una versión estable si un experimento futuro falla:** Ver [Sección 8 (Restauración Rápida a la Versión Estable)](#8-restauración-rápida-a-la-versión-estable-rollback).
 
 > [!NOTE]
-> **RAMA EXPERIMENTAL EN CURSO (`exp/upstream-perf-sync` — 2026-11-20):** Sincronizados los lotes `1–5C` (`f37d41ed`, `2524558d`, `5fed070a`) y la nueva ola `6A–6C` (`2cfdad9a5`, `05ac34a26`, `e4ca997ea`, `39e386eb3`, `6e198fcc3`, `17a001193`, `2e09fab66`) desde `cheemu/L`, `seedds/main` y `nx2apple/main`, preservando **`DMSH_CHAIN = "39417042cfe8"`** (`inputs 4bd48f723876`), `DM_WIDE_VIEW=1` y el auto-ocultado del engrane en `DmGamepad.m`, con `patched_37f` regenerado, suites verificadas en macOS/Simulator, y build Release compilada e instalada encima en `iPhone Dams` (`com.marcoastorga.zeldaoot`, `DM_COPY_ROMFS=NO`). Ver [Sección 16](#16-sincronización-experimental-de-rendimiento-expupstream-perf-sync-2026-11-14).
+> **ESTADO ACTUAL AL `2026-12-07` (`exp/upstream-perf-sync` — Commit `97d25eb9d`):**
+> * **Instalado en `iPhone Dams` (`00008150-00190C880E3B401C`):** Build Release `2e09fab66a20` (`DMChain = 39417042cfe8`, `com.marcoastorga.zeldaoot`, `DM_COPY_ROMFS=NO`), instalado **encima** el `2026-11-20` conservando `Documents/RomFS.img` (`24.44 GB`) y `Documents/save/`.
+> * **Limpieza de disco completada (`2026-11-21`):** Se eliminaron `~19 GB` de cachés viejos (`shader/cache_full`, `shader/cache_ios`, `patched_7f`, logs antiguos, etc.). Espacio actual libre en `/System/Volumes/Data`: **`138 GiB`** (`>= 20 GB` requeridos).
+> * **Tarea Lista para Ejecutar (Wave 7 — Auditoría `2026-12-07`):** Todos los remotos (`cheemu/L` en `l10.5` `ecc592a4c`, `seedds/main` en `72bec7ba4`, `nx2apple/main` en `fcb0de9e6` `v1.5.4`, `greenkid/main` en `a4b8384b4`, `Mako` en `f349be5d`) fueron descargados (`git fetch`) el `2026-12-07`. Los cambios **pendientes de aplicar** están especificados al detalle en **[Sección 18](#18-tarea-pendiente-auditoría-e-integración-wave-7-2026-12-07)**.
+> * **Resumen completo de la conversación:** Ver **[Sección 17](#17-resumen-cronológico-completo-de-la-conversación-y-decisiones-2026-11-05-a-2026-12-07)** (ideal para contexto completo al cambiar de modelo/IA).
+
+---
+
+## 0. Reglas Obligatorias del Proyecto e Invariantes del Fork (LEER PRIMERO)
+
+1. **NUNCA desinstalar la app del `iPhone Dams`** ni usar `--remove-existing-content` con `devicectl`: borraría `Documents/RomFS.img` (`24.44 GB`) y las partidas (`Documents/save/`). Instalar **siempre encima**.
+2. **NUNCA empaquetar ni duplicar el RomFS dentro de la app:** pasar siempre `DM_COPY_ROMFS=NO`. El RomFS completo ya está en `Documents/RomFS.img` del iPhone.
+3. **NUNCA cambiar `DMSH_CHAIN "39417042cfe8"`** en [`dm/gfx/nvn/dmsh_chain.h`](dm/gfx/nvn/dmsh_chain.h) ni alterar [`dm/games/0400486024DEC000/shader_map.tsv`](dm/games/0400486024DEC000/shader_map.tsv) (`inputs 4bd48f723876`) sin consentimiento explícito del usuario: hacerlo invalidaría la biblioteca completa de `5.4 GB` (`42,848` shaders) en `/Users/marco/Ocarina/shader/ios/b-39417042cfe8.img`.
+4. **Icono oficial obligatorio:** pasar siempre `DM_ICON=/Users/marco/Ocarina/assets/icon.jpeg` (`554x554`). Nunca usar `extract/v131072/icon.jpg`.
+5. **Espacio en disco y limpieza:** mantener siempre **`>= 20 GB` libres** en `/System/Volumes/Data` (`df -h /System/Volumes/Data` antes y después de compilar). Limpiar cachés viejas, derivados o logs enormes tras compilar, pero **NUNCA borrar**: `/Users/marco/Ocarina/shader/ios/b-39417042cfe8.img`, `shader/pkg_5636`, `shader/tables_5636`, `patched_37f`, `assets/icon.jpeg`, `save/`, `save_mac/`, `dm/games/0400486024DEC000/`, `HANDOFF_ZELDA_OOT_AI.md` ni `REGLAS.md`.
+6. **Ramas Git:** trabajar en `exp/upstream-perf-sync` (o subramas nuevas desde ahí). **NUNCA modificar `main`, `stable/oot-wideview` (`02e6cddab`) ni `stable/oot-30fps` (`d0a4b0e3e`)** hasta que el usuario pruebe el build en el iPhone y apruebe promoverlo.
+7. **Firma y entitlements obligatorios:** Bundle ID `com.marcoastorga.zeldaoot`, Team `TGU3UHC7C7`, firma `Apple Development: Marco Astorga (L4J24857AX)`, entitlement `com.apple.developer.kernel.increased-memory-limit = true`.
+8. **Características propias del fork que NUNCA se deben perder al traer parches de upstream:**
+   * **Hor+ Wide View (`DM_WIDE_VIEW=1`):** stubs ARM64 en [`patches.py`](dm/games/0400486024DEC000/patches.py), cálculo de aspecto en [`front_ios.m`](dm/ios/Sources/front_ios.m) + [`loader.c`](dm/host/loader.c), y centrado de HUD 2D + `wide2d_fix` / scissors en [`nvn_mtl.m`](dm/gfx/nvn/nvn_mtl.m). *No reemplazarlo por `Vert+` (`DM_SCREEN_ASPECT`) de `seedds/main`.*
+   * **Auto-ocultado del engrane con control físico (`DmGamepad.m`):** cuando hay cualquier mando físico conectado (`Xbox`, `PlayStation`, etc.), `_menu` se oculta junto al gamepad virtual y reaparece `4 s` (`K_MENU_PEEK_S = 4`) al tocar la pantalla.
+   * **Stopgap `CUTS` de `nn::ndve` en `patches.py`:** necesario con `39417042cfe8` para reproducir vídeos sin pantalla negra, más `DM_NDVE_LITE`.
+   * **Defaults/UI iOS:** `DM_OPMODE=0` y `DM_GUEST_FILE=1` forzados en [`main.m`](dm/ios/Sources/main.m); `DM_COOL=1` y dial térmico en Launcher; [`AmiiboScan.swift`](dm/ios/Sources/AmiiboScan.swift) + `dm_quit_menu()` en [`GameMenu.swift`](dm/ios/Sources/GameMenu.swift); todos los selectores iOS en [`dm/games/settings.tsv`](dm/games/settings.tsv); `APP_POOL=0x240000000`, `romfs_substitute`, `amiibo_overlay`, `gpu_timestamps`, `link_latency30`, `fps_payback` y `present_snap` en [`dm/games/0400486024DEC000/game.tsv`](dm/games/0400486024DEC000/game.tsv).
+9. **Idioma y verificación:** responder al usuario en español, conciso, con enlaces `file://`, citando únicamente resultados de archivos/comandos realmente ejecutados tras el último cambio. Actualizar siempre [`HANDOFF_ZELDA_OOT_AI.md`](HANDOFF_ZELDA_OOT_AI.md) (copia en `/Users/marco/ns` y `/Users/marco/Ocarina`) y [`dm/games/0400486024DEC000/README.md`](dm/games/0400486024DEC000/README.md).
 
 ---
 
@@ -74,12 +96,16 @@
 * **`/Users/marco/ns/dm/gfx/nvn/dmsh_chain.h`**: Fijado en `DMSH_CHAIN "39417042cfe8"`.
 * **`/Users/marco/ns/dm/games/0400486024DEC000/game.tsv`**: Perfil del juego (`present_snap on`, `link_latency30 2`, `fps_payback off`, `fps_hold off`).
 
-### B. Workspace de Zelda OoT (`/Users/marco/Ocarina`)
-* **`/Users/marco/Ocarina/assets/icon.jpeg`**: Icono oficial obligatorio del proyecto.
-* **`/Users/marco/Ocarina/shader/ios/b-39417042cfe8.img`**: Biblioteca monolítica iOS completa (5.4 GB, 42,848 shaders, `inputs 4bd48f723876`).
-* **`/Users/marco/Ocarina/patched_37f/{main,subsdk0,sdk}.patched.bin`**: Binarios NSO parcheados actuales.
+### B. Workspace de Zelda OoT (`/Users/marco/Ocarina`) y Otras Rutas Locales
+* **`/Users/marco/Ocarina/assets/icon.jpeg`**: Icono oficial obligatorio del proyecto (`554x554`).
+* **`/Users/marco/Ocarina/shader/ios/b-39417042cfe8.img`**: Biblioteca monolítica iOS completa (`5.4 GB`, `42,848` shaders, `inputs 4bd48f723876`).
+* **`/Users/marco/Ocarina/shader/pkg_5636/` y `tables_5636/`**: Paquetes y tablas de extracción de shaders (**no borrar**).
+* **`/Users/marco/Ocarina/patched_37f/{main,subsdk0,sdk}.patched.bin`**: Binarios NSO parcheados actuales (región `e0f3ccfaf50065ae4ea01eb5aeb13b1a`, `RENDER_SCALE=1`, `DYNAMIC_RESOLUTION=1`, `WIDE_VIEW=1`, `cuts 33`).
+* **`/Users/marco/Ocarina/extract`**: Symlink a **`/Volumes/Public/0400486024DEC000_build/extract`** (contiene `v131072/ExeFS/` y `v131072/RomFS.img` en disco externo; **si `/Volumes/Public` no está montado**, pedir al usuario conectarlo/montarlo antes de regenerar `patched_37f` o overlays desde RomFS). Respaldo del contenedor NUP en `/Users/marco/Downloads/TLZOT_NSW2_[04004860224DEC000][1.1.1][taodung.com][Emulator].nup` (`23 GB`).
 * **`/Users/marco/Ocarina/xcode/DmIOS.xcodeproj`**: Proyecto Xcode configurado apuntando a `/Users/marco/ns` y `b-39417042cfe8.img`.
 * **`/Users/marco/Ocarina/build/ios/xcode-dd/Build/Products/Release-iphoneos/DmIOS.app`**: Bundle compilado y firmado.
+* **`/Users/marco/ns/.venv/bin/python3`**: Intérprete Python con **`capstone 5.0.7`** (obligatorio para `patch_nso.py`; Capstone 6 falla).
+* **`/Users/marco/Mako`**: Clon de `Shakoquo/Mako` (`mako-4.2`, commit `f349be5d`, PC/Vulkan C-lifted — solo referencia futura de *Master Quest* `nx2/mq_banc.py` y parches `v131072`).
 
 ### C. Almacenamiento en el Dispositivo (iPhone Dams `00008150-00190C880E3B401C`)
 * **`Documents/RomFS.img` (24.44 GB)**: Sistema de archivos del juego. **NUNCA BORRAR NI SOBREESCRIBIR.**
@@ -105,14 +131,37 @@ DM_QOS_MAP=1
 
 ---
 
-## 6. Comandos de Compilación, Firma e Instalación
+## 6. Comandos de Rewriter, Xcode, Firma e Instalación
 
-### Compilar `DmIOS.app` en Release
+### Regenerar `patched_37f` (solo si cambia `patches.py` / `patch_nso.py`, con `/Volumes/Public` montado)
 ```bash
+OUT=/Users/marco/Ocarina/patched_37f.tmp && rm -rf "$OUT" && mkdir -p "$OUT" && \
+for m in main subsdk0 sdk; do \
+  DM_GAME=0400486024DEC000 /Users/marco/ns/.venv/bin/python3 \
+    /Users/marco/ns/dm/tools/patch_nso.py \
+    "/Volumes/Public/0400486024DEC000_build/extract/v131072/ExeFS/$m" "$OUT" "$m"; \
+done
+# Validar main.fixups.tsv (RENDER_SCALE, DYNAMIC_RESOLUTION, WIDE_VIEW, cuts 33) antes de reemplazar /Users/marco/Ocarina/patched_37f
+```
+
+### Preparar Proyecto Xcode (`--prepare-xcode`, sin RomFS) y Compilar `DmIOS.app` en Release
+```bash
+cd /Users/marco/ns && \
+GAME=0400486024DEC000 W=/Users/marco/Ocarina PATCHED=/Users/marco/Ocarina/patched_37f \
+ROMFS=/Volumes/Public/0400486024DEC000_build/extract/v131072/RomFS.img \
+MSL_IOS=/Users/marco/Ocarina/shader/ios GFXAPI=nvn AOC='' \
+DM_XCODE_PROJECT_DIR=/Users/marco/Ocarina/xcode \
+DM_XCODE_DERIVED_DATA=/Users/marco/Ocarina/build/ios/xcode-dd \
+DM_ICON=/Users/marco/Ocarina/assets/icon.jpeg DM_COPY_ROMFS=NO \
+DM_BUNDLE_ID=com.marcoastorga.zeldaoot DM_TEAM_ID=TGU3UHC7C7 \
+DM_DISPLAY_NAME="Zelda Ocarina of Time" DM_APP_VERSION=1.0 DM_SHOW_FPS=1 DM_LANG=en-US \
+FONT_PY=/Users/marco/ns/.venv/bin/python3 \
+bash dm/ios/tools/build_ipa.sh --prepare-xcode
+
 xcodebuild -project /Users/marco/Ocarina/xcode/DmIOS.xcodeproj \
   -scheme "Zelda Ocarina of Time (0400486024DEC000)" \
   -configuration Release \
-  -destination 'id=00008150-00190C880E3B401C' \
+  -destination 'generic/platform=iOS' \
   -derivedDataPath /Users/marco/Ocarina/build/ios/xcode-dd \
   -allowProvisioningUpdates build
 ```
@@ -425,6 +474,92 @@ xcrun devicectl device process launch \
   * Ruta en sandbox: `/private/var/containers/Bundle/Application/D9A9C145-2459-49ED-A3B8-F656BD0071B4/DmIOS.app/`.
   * Preservación estricta: `Documents/RomFS.img` (`24.44 GB`) y `Documents/save/` intactos sin desinstalación.
   * Espacio libre en Mac tras la operación: `87 GiB` disponibles en `/System/Volumes/Data`.
+
+---
+
+## 17. Resumen Cronológico Completo de la Conversación y Decisiones (2026-11-05 a 2026-12-07)
+
+Este resumen resume todo el trabajo acordado con el usuario hasta hoy para dar continuidad total entre sesiones o modelos:
+
+1. **Estabilización Base 30 FPS y Biblioteca Completa (`2026-11-05`–`2026-11-08` → `v1.0-oot-30fps-stable`, `d0a4b0e3e`):**
+   * Se migró de la antigua biblioteca parcial de shaders (caídas a ~7 fps por `failed to load shader`) a la biblioteca monolítica completa iOS `b-39417042cfe8.img` (`42,848` shaders, `5.4 GB`, `inputs 4bd48f723876`) junto al icono oficial `/Users/marco/Ocarina/assets/icon.jpeg`.
+   * Se resolvió el parpadeo de follaje/objetos (`first_gpu +4` en `mtk_encode`, particionado indirecto `MDX_MESH_PARTS = 8` en `mdx.metal`, pipelines mesh puros) y el frame pacing a 30 fps (`PR #1852`), quedando documentado en [`DOCUMENTACION_SESION_2026-11-08.md`](DOCUMENTACION_SESION_2026-11-08.md).
+2. **MetalFX Upscaler, Frame Generation X14, Ghost LRU y Depth Zero-Copy (`2026-11-10`–`2026-11-12`):**
+   * Integrado `agl_ndsr_vr` por MetalFX (`PR #1951`), tabla `g_ghost` LRU (`PR #2389`, elimina ring thrashing en escenas), zero-fill por blit (`PR #2306`, evita OOM en depth targets `12288x12288`) y FrameGen `X14`.
+3. **Soporte Amiibo y Fix Crítico de Arranque (`2026-11-13`):**
+   * Añadido lector virtual `nn::nfp`, menú in-game con 35 entradas, overlay `amiibo-nolimit` y `AmiiboScan.swift` con fallback seguro para Personal Team (sin entitlement `TAG` NFC).
+   * Corregido el crash al arranque (`sig=11 addr=0x8 pc=main+0x42cb58`) en [`oot_amiibo_overlay.py`](scripts/oot_amiibo_overlay.py): Horizon `nn::zstd` rechazaba ventanas > 2 MiB (`8.00 MiB`); se añadió compresión por archivo temporal con `--no-check -f`.
+4. **Hor+ Wide View `21:9` + Ajuste 30 FPS Validado (`2026-11-13` → `v1.1-oot-wideview-stable`, `b53e81e5a`):**
+   * Desarrollado `DM_WIDE_VIEW=1` (`2352x1080` en `iPhone Dams`) con 11 stores de `sead::PerspectiveProjection`, canvas 2D centrado `16:9` en `nvn_mtl.m`, fix del efecto oscuro de pantalla completa en menú *Load* y ajuste de `MTLScissorRect` (`g_w2d_cx`) para alinear minimapa y scrolls.
+   * Diagnosticado en vivo que activar FrameGen sobre `21:9` saturaba el presupuesto de `33.3 ms` (`~19 ms` juego + `~11 ms` FrameGen). Al desactivar `DM_FRAMEGEN=0` a `30 FPS`, el usuario validó **30.0 FPS clavados (`0` dropped/1,200 cuadros, `0.37–1.30 W`)** y se promovió a `main` / `stable/oot-wideview`.
+5. **Desbloqueo 60 FPS en Launcher, Limpieza `env.txt` y Engrane Auto-Ocultable (`2026-11-13` → `v1.2-oot-wideview-stable`, `02e6cddab`):**
+   * Desbloqueados `DM_FPS_TARGET` y `DM_FRAMEGEN` quitándolos de `Documents/env.txt` (limpio con solo `DM_DYNAMIC_RESOLUTION=1`, `DM_UPSCALER=metalfx`, `DM_THERMAL_CAP=0`, `DM_QOS_MAP=1`).
+   * Implementado en [`DmGamepad.m`](dm/ios/Sources/DmGamepad.m) que al conectar cualquier control físico (`Xbox`, etc.) el botón de ajustes se oculte y reaparezca `4 s` (`K_MENU_PEEK_S`) al tocar la pantalla.
+6. **Rama Experimental `exp/upstream-perf-sync`: Olas 1–6C + Instalación + Limpieza (`2026-11-14` → `2026-11-21`):**
+   * Ante caída medida a `~22 FPS` (`GPU 36.32 ms`) en el Árbol Deku a 60 FPS, se creó `exp/upstream-perf-sync` incorporando Olas 1–6C (`cheemu/L` `L6–L7.2` + `FF10`/`FF11` + `seedds/main` + `nx2apple`) preservando `39417042cfe8` y todas las funciones del fork.
+   * Compilado Release `2e09fab66a20` (incluyendo `mods_rstb.bin` de Mods iOS, HUD Metal, Joy-Con individuales, Cool mode y alias 8 GB) e instalado encima en `iPhone Dams` el `2026-11-20`.
+   * Limpieza en Mac el `2026-11-21`: liberados `~19 GB` eliminando `cache_full` (`15 GB`), `cache_ios` (`5.5 GB`), `patched_7f`, logs viejos y temporales (actualmente **`138 GiB`** libres en `/System/Volumes/Data`).
+7. **Auditoría de Repositorios sin Aplicar Cambios (`2026-12-07`):**
+   * Se hizo `git fetch` de `seedds`, `cheemu`, `nx2apple`, `greenkid` y `Mako` y se documentó el plan **Wave 7** en la Sección 18 a petición del usuario para cambiar de modelo sin perder contexto.
+
+---
+
+## 18. Tarea Pendiente: Auditoría e Integración Wave 7 (`2026-12-07`)
+
+> [!IMPORTANT]
+> **Instrucciones para la siguiente IA:**
+> Al recibir confirmación del usuario, ejecutar esta integración sobre una nueva rama o sobre `exp/upstream-perf-sync` en `/Users/marco/ns`, **respetando absolutamente todas las reglas de la [Sección 0](#0-reglas-obligatorias-del-proyecto-e-invariantes-del-fork-leer-primero)** (en particular **NO modificar `DMSH_CHAIN "39417042cfe8"`** ni perder `DM_WIDE_VIEW` / auto-ocultado de engrane en `DmGamepad.m` / `CUTS`). Todos los remotos ya tienen los commits descargados hasta el `2026-12-07`.
+
+### Estado de Repositorios Remotos (`2026-12-07`)
+* **`cheemu/L` y `cheemu/ff`** (`https://github.com/cheemu21/kid-with-sword-remake.git`): **`ecc592a4c`** (tag `l10.5`, 2026-12-01). *Principal fuente de mejoras reales medidas en iPhone (`iPhone 18 Pro`) para OoT.*
+* **`seedds/main`** (`https://github.com/seedds/nxnative.git`): **`72bec7ba4`** (2026-12-08).
+* **`nx2apple/main`** (`https://github.com/LNPANDY/NX2Apple.git`): **`fcb0de9e6`** (`v1.5.4`, 2026-12-07) + ramas `nx2apple/feat/ios-ingame-cheats` (`7229aedde`), `nx2apple/feat/ios-portrait-43-dual-touch` (`493d62e2a`).
+* **`greenkid/main`** (`https://github.com/adi0900/GreenKid-MV.git`): **`a4b8384b4`** (solo actualizó `README.md`; código base antiguo `ab41d6a1`, nada nuevo que portar).
+* **`/Users/marco/Mako`** (`https://github.com/Shakoquo/Mako.git`): **`f349be5d`** (Mako 4.2, 2026-12-07). Orientado a PC/Vulkan C-lifted; su loop zstd/nombres nativos no aplican a iOS (ARM64 ya corre nativo). Única referencia futura útil: remix *Master Quest* (`nx2/mq_banc.py`).
+
+### Desglose de Mejoras Compatibles a Aplicar por Olas
+
+#### Ola 7A — Memoria Anti-Crash iOS + Rendimiento CPU/GPU NVN (`cheemu/L` `L8.1–L10.5` + `seedds/main`)
+* **Memoria y estabilidad críticas para OoT en iPhone (`7.95 GiB` limit):**
+  1. **`0361cb17a` (`cheemu L10.5`, `mem_alias_room 0x300000000`):** Amplía la región alias de `8 GB → 12 GB` en `hle_svc.c` / `game.tsv` solo cuando el mapa de tareas del iPhone deja `>= 8 GB` libres para shader libs (`L10.3`/`L10.5` crasheaban tras 4–5 min en `+7.75 GB`; con `mem_alias_room` aguantó `7.6 min` a `+7.50 GB`).
+  2. **`c718f7ea7` (`seedds/main`, 7 dic — `warm_budget_floor` + `PKG_IDLE_CRIT_DS`):** Recorta la reserva de prewarm en iPhones `12 GB` a máx. **12.5 %** (`~0.75–1.0 GiB` en lugar de `~2.0–2.25 GiB`) y reduce a `5 s` la evicción de texturas bajo presión crítica (corrige OOMs específicos de OoT en Castle Town / Temple of Time).
+  3. **`d50f8ba67` (`L8.1`), `dd434b173` (`L8.2`), `f8a97f979` (`L9.1`, `L9.3`, `L9.4`):** Presión de memoria por *headroom* real en iOS (`mem_hot`, `DM_NVN_MEM_CRIT_MB`, alertas `dispatch`), `DM_NVN_RES_PLACED_PARENT=0`, `lib_room` (prestar páginas de librerías de shaders en vez de copiar GBs a `malloc`) y revisar poda de `pso_manifest.tsv` (`L9.3`: `13,887` líneas vs `17,870` actual).
+  4. **`da242230e`, `3dd1f7a65`, `9143b6ff6`:** Particionar `g_pkg_share` y `g_cpu_tex` por pool (evita caminatas lentas en `nvnMemoryPoolFinalize`), excluir pools `CPU_NO_ACCESS` y de shaders de `gmem_map` (`-317 MB` en OoT) y `BIG_MIN` a `256 MB`.
+* **Rendimiento CPU/GPU en `nvn_mtl.m` / `nvn_dirty.c` / `nvn_owner.*` (SIN tocar `dmsh_chain.h`):**
+  1. **`8a25e6646` (`cheemu L10.5`):** Subir `SER_NOTES` de **`64 → 1024`** en [`nvn_owner.h`](dm/gfx/nvn/nvn_owner.h) y llevar generación de escritura por pool (`range_t.rgen` / `nvn_dirty_span_gen`). Medido en iPhone 18 Pro: **~70 % menos slow texture lookups** (`124k → 36k / 5 s`) y **~11 % menos instrucciones/draw**.
+  2. **`fb40045cc` (`L10.3`) y `4f0762128` (`L10.4`):** Cachés por draw sobre páginas *write-pending* usando `nvn_dirty_writes_gen()` / `nvn_dirty_stamp_gen()` (~25 % menos instrucciones/draw), layout alineado a 128 B en `treg_t`, y `stall_watch` en `hle_nvn.c` ignorando pausas cuando la app está fuera de foco.
+  3. **`25346cb0b` + guard obligatorio `0cefedde4` (`cheemu L10.1` `w2d_slow`):** Caché por draw de estado dinámico, pipelines, streams y `cbuf_slot_u` / `encode_args_patch_cb`. **IMPRESCINDIBLE** incluir `NvShader.w2d` / `w2d_slow()` de `0cefedde4` para que `wide2d_fix` siga manteniendo centrado el HUD `21:9` sin estirarse.
+  4. **`f8a97f979` (`L9.7`) + `0cefedde4` (`L10.1`):** Zeroing de nuevos Render Targets mediante clear del render pass (`tex_zero_fill_rt`) o en el command buffer del frame (`tex_zero_main`) sin esperar lotes de upload (~`7.5 ms/frame` ahorrados en zonas pesadas).
+  5. **`31c4b2020` (`seedds` `DM_NVN_ALIAS_SCOPE`):** Omite barreras `MTL4VisibilityOptionResourceAlias` cuando el draw pass relajado no toca escrituras aliadas.
+  6. **Resto de mejoras NVN seguras de `L8.3`–`L10.5` + `seedds/main`:** `666adae22` (PR #3180 bucles de write-fault en locks), `41b23622e` (caché mesh PSO / run-twin), `0adf5bbc6`, `dc9c2374b`, `58f69e6dc` (mantener passes abiertos en uploads indexados), `0aba88b62`, `f562cfd82` (`clear_tex` blit), `7381bf74c`, `cf2f8c95e` (dirty cross-pool), `53d515ca5`, `08e3700af`, `1d74ab7d6`, `2aa4c1ecc` (PR #3821), `52f772374`, `5e76f31a9`, `e110976e7`.
+
+#### Ola 7B — Modo 40 FPS (`1/120 s`), Reloj GPU, Amiibo Auto-Lift y Host
+* **`5fc927d5e` (`seedds/main` — `FRAME_STEP_120`, 40 FPS en 120 Hz ProMotion):**
+  * Actualiza `patches.py` (stub `frame_ratio` leyendo `state +0x38` = `120` ticks/s), `nvn_fstep.h`, `hle_nvn.c`, `loader.c` y Launcher para habilitar **40 FPS** (`25 ms/frame`) en iPhone 17 Pro Max.
+  * *Requisito:* al modificar [`dm/games/0400486024DEC000/patches.py`](dm/games/0400486024DEC000/patches.py) hay que regenerar `/Users/marco/Ocarina/patched_37f` (ver Sección 6; recordar al usuario montar `/Volumes/Public`), preservando `CUTS` de NDVE y `wide_view`.
+* **Control de reloj GPU (`nvn_gpu_keep.h` `e227582a5`, `83bfe40d3`, `9502719d5`, `1d74ab7d6`) + `6ef18a1fd`:** Sostiene reloj GPU alto en iPhone y evita contar pausas del sistema en el frame step.
+* **`1005f7ef3` (`host/nfc`):** Auto-lift del Amiibo virtual a los `0.5 s` en [`hle_sdk16.c`](dm/host/hle_sdk16.c) para escanear múltiples figuras seguidas sin tener que deseleccionar manualmente.
+* **`f58f4a968` (`cheemu L8`):** Añadir `mod_input_hold 660` en [`game.tsv`](dm/games/0400486024DEC000/game.tsv) para evitar piezas invisibles en mods de personajes al cargar partida temprano.
+* **Host / Audio / Staging:** `b2961806a` (`uemalloc` size-class rings), `32f246a63` (re-señalización evento `AudioOut`), `538da5d91` (replay clock fuera de waits relativos), `2edad1828` (RT deadline productor audio), `304f10b2a` (`L7.5` SDK 22 priority lending), `4815cbbf8` (`stage_resources.sh` clone atómico).
+
+#### Ola 7C — UI iOS, Controles Táctiles In-Game y Mandos Físicos
+* **`12c5b2626` (`seedds/main`, 7 dic):** Submenú in-game **Touch controls** en el engrane (tamaño 80/100/120 %, opacidad 25/50/75/100 %, swap A/B y X/Y, ocultar/mostrar Stick Izq/D-Pad/Stick Der). Integrar respetando nuestro auto-ocultado cuando hay mando conectado en [`DmGamepad.m`](dm/ios/Sources/DmGamepad.m).
+* **`ba97cd07c` (`DM_PAD_LETTERS`) + `06ae23e6c`:** Mapeo por letras Xbox/PS y deadzone radial en joysticks físicos.
+* **Opcionales (confirmar preferencia con el usuario antes de activar por defecto):** `f8a97f979` (`DM_NVN_ANISO_MAX`), `3ffade4c4` (versión/commit en Launcher), `388befdf6` (`DM_ROTATION`), `230a4668a` (`GCKeyboard`), y **`nx2apple` `0075` + `nx2apple/feat/ios-ingame-cheats` (`7229aedde`)** (cheats offline + escáner de memoria sin JIT; requiere `patch_nso.py` para `cheat_state_off`).
+
+#### Qué NO Incluir en Wave 7 (Exclusiones Explícitas)
+* ❌ **Nada que cambie `DMSH_CHAIN "39417042cfe8"` o `shader_map.tsv`:** p. ej. `dm_sparse_off` FC 219 (`82bf71f7a` / `23b90a7f7ecb`), `b34fd0980`, `e2de2a014976`, ni `c075ab26d` en `shader_map.tsv`.
+* ❌ **`Vert+` (`DM_SCREEN_ASPECT`) de `seedds` (`dbefe889c`, `56a1cdc15`, `7c00eae1f`):** pisan nuestro Hor+ `DM_WIDE_VIEW` (`21:9`).
+* ❌ **Sobreescribir `DmGamepad.m` a ciegas con `a9a797fbc`:** proteger siempre el ocultado de `_menu` al conectar control físico + *touch peek* de `4 s`.
+* ❌ **`nx2apple` `0081` (BC→ASTC) ni `b09df589d` (Stretch):** A19 Pro soporta BC por hardware y `DM_WIDE_VIEW` evita estirar la imagen.
+
+### Verificación Exigida antes de Instalar en `iPhone Dams`
+1. `python3 dm/gfx/tools/dmsh_chain.py --inputs` debe seguir reportando `4bd48f723876` y `dmsh_chain.h` igual a `"39417042cfe8"`.
+2. `make -C dm/gfx/tests GAME=0400486024DEC000 -j4 run` (`0` fallos; incluir nuevos `t_draw_cache wide`, `t_view_hot`, `t_zero_by_clear`, `t_dirty_hot`, `t_mem_pressure`, `t_alias_scope`, `t_gpu_keep`).
+3. `make -C dm/host/tests GAME=0400486024DEC000 -j4 run` (`t_mods`, `t_fs`, `t_nfc`, `t_hid`, etc. en verde).
+4. `xcrun --sdk iphoneos swiftc -typecheck ...`, `dm/ios/tests`, `DuoHarness` XCTests en simulador y `dm/tools/tests` (`test_patches.py`, `test_env_switches.py`, `test_launcher_settings.py`, `test_settings.py`, `test_lint_c.py`).
+5. Compilar Release con `DM_ICON=/Users/marco/Ocarina/assets/icon.jpeg`, `DM_COPY_ROMFS=NO`, verificar `codesign --verify --deep --strict`, comprobar `df -h /System/Volumes/Data` (`>= 20 GB`), instalar encima con `xcrun devicectl device install app --device 00008150-00190C880E3B401C` (**sin desinstalar**), limpiar temporales pesados y actualizar `HANDOFF_ZELDA_OOT_AI.md` + `dm/games/0400486024DEC000/README.md`.
+
 
 
 
